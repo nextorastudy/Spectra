@@ -1,0 +1,223 @@
+!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Groq Personal ChatBot</title>
+
+<style>
+  :root{
+    --card-width: 820px;
+    --glass-border: rgba(255,255,255,0.15);
+  }
+  html,body{
+    height:100%;
+    margin:0;
+    font-family: Inter, sans-serif;
+    background: linear-gradient(120deg, #1f1c2c 0%, #928DAB 50%, #1E3C72 100%);
+    overflow: auto;
+  }
+  body::before{
+    content:"";
+    position:fixed;
+    inset:0;
+    z-index:-2;
+    background: linear-gradient(60deg, #ff5f6d, #ffc371, #36d1dc, #5b86e5);
+    background-size: 800% 800%;
+    animation: gradientBG 18s ease infinite;
+    filter: blur(40px) saturate(120%);
+    opacity: 0.95;
+  }
+  @keyframes gradientBG{
+    0%{background-position:0% 50%}
+    50%{background-position:100% 50%}
+    100%{background-position:0% 50%}
+  }
+  .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:48px 20px;}
+  .card{
+    width: min(var(--card-width), calc(100% - 40px));
+    max-height: 90vh;
+    background: rgba(255,255,255,0.05);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 10px 30px rgba(2,6,23,0.45);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(10px) saturate(130%);
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+    color: #f6f7fb;
+  }
+  .chat{
+    background: rgba(255,255,255,0.03);
+    padding:12px;border-radius:12px;flex:1;overflow:auto;
+    display:flex;flex-direction:column;gap:12px;
+    border:1px solid rgba(255,255,255,0.03);
+  }
+  .msg{
+    max-width:85%;
+    padding:12px 14px;border-radius:12px;line-height:1.45;font-size:14px;
+    box-shadow: 0 6px 18px rgba(2,6,23,0.25);
+  }
+  .msg.user{
+    align-self:flex-end;
+    background: rgba(255,255,255,0.06);
+    color:white;
+    border-top-right-radius:2px;
+  }
+  .msg.bot{
+    align-self:flex-start;
+    background: rgba(255,255,255,0.02);
+    color:#e9eefb;
+    border-top-left-radius:2px;
+  }
+  .controls{display:flex;gap:10px;align-items:center;margin-top:6px;}
+  .text-input{flex:1;display:flex;gap:8px;align-items:center;}
+  .text-input input{
+    width:100%;background:transparent;border:1px solid rgba(255,255,255,0.06);
+    color:inherit;padding:10px 8px;border-radius:8px;
+  }
+  button{
+    background:rgba(255,255,255,0.06);
+    color:white;border-radius:10px;padding:10px 12px;border:1px solid rgba(255,255,255,0.06);
+    cursor:pointer;font-weight:600; font-size:14px;
+  }
+  select{
+    background:rgba(255,255,255,0.02);
+    border:1px solid rgba(255,255,255,0.04);
+    color:#fff;padding:8px 10px;border-radius:8px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h2>Personal ChatBot</h2>
+    <div>
+      Language:
+      <select id="lang">
+        <option value="en-US" selected>English</option>
+        <option value="hi-IN">Hindi</option>
+        <option value="es-ES">Spanish</option>
+        <option value="fr-FR">French</option>
+        <option value="de-DE">German</option>
+        <option value="zh-CN">Chinese</option>
+        <option value="ja-JP">Japanese</option>
+        <option value="ru-RU">Russian</option>
+        <option value="ar-SA">Arabic</option>
+      </select>
+      <button id="micBtn">🎙 Start</button>
+      <button id="stopSpeak">🔇 Stop</button>
+    </div>
+    <div id="chat" class="chat"></div>
+    <div class="controls">
+      <div class="text-input"><input id="prompt" placeholder="Type message or use mic"></div>
+      <button id="sendBtn">Send</button>
+      <button id="clearBtn">Clear</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ======== CONFIG ========
+// ⚠ Replace with your real Groq API key (keep private, use only locally)
+const GROQ_API_KEY = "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";
+const GROQ_MODEL = "llama3-8b-8192";
+// ========================
+
+const chatEl = document.getElementById('chat');
+const promptInput = document.getElementById('prompt');
+const sendBtn = document.getElementById('sendBtn');
+const clearBtn = document.getElementById('clearBtn');
+const micBtn = document.getElementById('micBtn');
+const stopSpeak = document.getElementById('stopSpeak');
+const langSelect = document.getElementById('lang');
+
+let conversation = [];
+let recognition = null;
+let micActive = false;
+
+function addMessage(text, who='bot'){
+  const div = document.createElement('div');
+  div.className = 'msg ' + (who==='user'?'user':'bot');
+  div.textContent = text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+async function callGroq(){
+  addMessage('Thinking...','bot');
+  const payload = {
+    model: GROQ_MODEL,
+    messages: conversation,
+  };
+  try{
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${GROQ_API_KEY}`
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    const lastBot = Array.from(chatEl.querySelectorAll('.msg.bot')).pop();
+    if(lastBot && lastBot.textContent==='Thinking...') lastBot.remove();
+    const reply = data.choices?.[0]?.message?.content || "No reply";
+    conversation.push({role:"assistant", content:reply});
+    addMessage(reply,'bot');
+    speakText(reply);
+  }catch(e){
+    addMessage("Error: "+e.message,'bot');
+  }
+}
+
+sendBtn.onclick = ()=>{
+  const text = promptInput.value.trim();
+  if(!text) return;
+  promptInput.value='';
+  addMessage(text,'user');
+  conversation.push({role:"user", content:text});
+  callGroq();
+};
+promptInput.addEventListener('keydown',e=>{
+  if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); sendBtn.click(); }
+});
+clearBtn.onclick=()=>{ chatEl.innerHTML=''; conversation=[]; };
+
+function speakText(text){
+  if(!('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = langSelect.value;
+  window.speechSynthesis.speak(utter);
+}
+stopSpeak.onclick=()=>{ if(window.speechSynthesis) window.speechSynthesis.cancel(); };
+
+function setupRecognition(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR) { alert("Speech Recognition not supported"); return; }
+  recognition = new SR();
+  recognition.interimResults=false;
+  recognition.continuous=false;
+  recognition.onstart=()=>{ micActive=true; micBtn.textContent="🎙 Stop"; };
+  recognition.onend=()=>{ micActive=false; micBtn.textContent="🎙 Start"; };
+  recognition.onresult=(e)=>{
+    const text = Array.from(e.results).map(r=>r[0].transcript).join('');
+    promptInput.value = text;
+    sendBtn.click();
+  };
+}
+micBtn.onclick=()=>{
+  if(!recognition) setupRecognition();
+  if(!recognition) return;
+  if(!micActive){
+    recognition.lang = langSelect.value;
+    recognition.start();
+  }else recognition.stop();
+};
+
+addMessage("Hello! Ask me something or press 🎙 to speak.",'bot');
+</script>
+</body>
+</html>
